@@ -1,0 +1,52 @@
+name: 議員買股通知
+
+on:
+  schedule:
+    - cron: "17 */3 * * *" # 大約每三小時看一次
+  workflow_dispatch:
+    inputs:
+      who:
+        description: "想查誰?打英文姓氏,例如 Pelosi;不填就看有沒有新申報"
+        required: false
+
+permissions:
+  contents: write # 只用來存 seen.json(記住通知過哪些)
+
+concurrency:
+  group: watch
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - name: 檢查有沒有放金鑰
+        id: key
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && { [ -z "$TOKEN" ] || [ -z "$CHAT" ]; }; then echo "::notice::還沒放金鑰,先跳過"; exit 0; fi
+          if [ -z "$TOKEN" ]; then echo "::error::還沒放 TELEGRAM_BOT_TOKEN"; exit 1; fi
+          if [ -z "$CHAT" ]; then echo "::error::還沒放 TELEGRAM_CHAT_ID"; exit 1; fi
+          echo "ok=1" >> "$GITHUB_OUTPUT"
+      - name: 看有沒有新申報
+        if: steps.key.outputs.ok
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FOLLOW: ${{ vars.FOLLOW }}
+          WHO: ${{ inputs.who }}
+        run: python watch.py --who "$WHO"
+      - name: 記住這次看到哪裡
+        if: steps.key.outputs.ok
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A seen.json 2>/dev/null || true
+          git diff --cached --quiet || { git commit -qm "記住已通知的申報" && git push -q; }
